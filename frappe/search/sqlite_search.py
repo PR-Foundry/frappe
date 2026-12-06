@@ -2075,6 +2075,8 @@ def update_doc_index(doc: Document, method=None):
 	search_classes = get_search_classes()
 
 	for SearchClass in search_classes:
+		if not indexes_doctype(SearchClass, doc.doctype):
+			continue
 		search = SearchClass()
 
 		if doc.doctype not in search.doc_configs:
@@ -2104,6 +2106,8 @@ def delete_doc_index(doc: Document, method=None):
 	search_classes = get_search_classes()
 
 	for SearchClass in search_classes:
+		if not indexes_doctype(SearchClass, doc.doctype):
+			continue
 		search = SearchClass()
 
 		if doc.doctype not in search.doc_configs:
@@ -2126,6 +2130,18 @@ def delete_doc_index(doc: Document, method=None):
 						title="SQLite Search Index Delete Error",
 						message=f"Failed to remove index for {doctype}:{doc.name} in {search.__class__.__name__}",
 					)
+
+
+def indexes_doctype(search_class: type[SQLiteSearch], doctype: str) -> bool:
+	"""Whether `search_class` indexes `doctype`, decided without constructing it.
+
+	These hooks run on every save and delete on the site, and a search class may read the database
+	in its constructor (crm's reads the sidebar). An instance's `doc_configs` holds exactly the keys
+	of `INDEXABLE_DOCTYPES`, so the class attribute answers the same question. Constructing it for
+	an unrelated doctype aborted `bench migrate`, which saves Module Defs before DocType schemas
+	sync (PR-Foundry/framework#402).
+	"""
+	return doctype in getattr(search_class, "INDEXABLE_DOCTYPES", {})
 
 
 def get_search_classes() -> list[type[SQLiteSearch]]:

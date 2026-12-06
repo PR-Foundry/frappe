@@ -1186,3 +1186,48 @@ class TestStripSurrogates(IntegrationTestCase):
 			with self.assertRaises(UnicodeEncodeError):
 				value.encode("utf-8")
 			strip_surrogates(value).encode("utf-8")  # must not raise
+
+
+class ConstructionCountingSearch(TestSQLiteSearch):
+	"""Counts constructions; a real search class may read the database in its constructor."""
+
+	constructed = 0
+
+	def __init__(self, db_name=None):
+		type(self).constructed += 1
+		super().__init__(db_name)
+
+
+class TestDocEventsSkipUnindexedDoctypes(IntegrationTestCase):
+	"""PR-Foundry/framework#402: the `*` doc_events must not construct a search class for a doctype
+	it does not index. crm's constructor reads the sidebar schema, so constructing it while
+	`bench migrate` saves Module Defs (before DocType schemas sync) aborted the migrate."""
+
+	def setUp(self):
+		ConstructionCountingSearch.constructed = 0
+		self.classes = patch(
+			"frappe.search.sqlite_search.get_search_classes", return_value=[ConstructionCountingSearch]
+		)
+		self.classes.start()
+		self.addCleanup(self.classes.stop)
+
+	def test_saving_an_unindexed_doctype_constructs_no_search_class(self):
+		doc = frappe.get_doc({"doctype": "Module Def", "module_name": "fw402 Unindexed"})
+
+		update_doc_index(doc)
+
+		self.assertEqual(ConstructionCountingSearch.constructed, 0)
+
+	def test_deleting_an_unindexed_doctype_constructs_no_search_class(self):
+		doc = frappe.get_doc({"doctype": "Module Def", "module_name": "fw402 Unindexed"})
+
+		delete_doc_index(doc)
+
+		self.assertEqual(ConstructionCountingSearch.constructed, 0)
+
+	def test_saving_an_indexed_doctype_still_reaches_the_search_class(self):
+		doc = frappe.get_doc({"doctype": "ToDo", "description": "fw402 indexed"})
+
+		update_doc_index(doc)
+
+		self.assertEqual(ConstructionCountingSearch.constructed, 1)
