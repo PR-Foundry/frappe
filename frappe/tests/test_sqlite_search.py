@@ -1231,3 +1231,57 @@ class TestDocEventsSkipUnindexedDoctypes(IntegrationTestCase):
 		update_doc_index(doc)
 
 		self.assertEqual(ConstructionCountingSearch.constructed, 1)
+
+
+class InstanceConfiguredSearch(SQLiteSearch):
+	"""Like ERPNext's ItemSearch: no class-level INDEXABLE_DOCTYPES, set in the constructor."""
+
+	INDEX_NAME = "fw402_instance.db"
+	INDEX_SCHEMA: ClassVar = {"metadata_fields": [], "tokenizer": "unicode61"}
+
+	def __init__(self, db_name=None):
+		self.INDEXABLE_DOCTYPES = {
+			"ToDo": {"fields": ["name", {"title": "description"}, {"content": "description"}]}
+		}
+		super().__init__(db_name)
+
+	def get_search_filters(self):
+		return {}
+
+
+class TestDocEventsReachInstanceConfiguredSearch(IntegrationTestCase):
+	"""PR-Foundry/framework#402 follow-up: a class that configures INDEXABLE_DOCTYPES in `__init__`
+	must still get the hooks, else its index keeps rows of deleted documents."""
+
+	def setUp(self):
+		patches = [
+			patch(
+				"frappe.search.sqlite_search.get_search_classes",
+				return_value=[InstanceConfiguredSearch, ConstructionCountingSearch],
+			),
+			patch.object(SQLiteSearch, "is_search_enabled", return_value=True),
+			patch.object(SQLiteSearch, "index_exists", return_value=True),
+		]
+		for p in patches:
+			p.start()
+			self.addCleanup(p.stop)
+		ConstructionCountingSearch.constructed = 0
+
+	def test_delete_reaches_a_class_configured_in_init(self):
+		doc = frappe.get_doc({"doctype": "ToDo", "description": "fw402 instance"})
+		with patch.object(InstanceConfiguredSearch, "remove_doc") as remove_doc:
+			delete_doc_index(doc)
+		remove_doc.assert_called_once_with("ToDo", doc.name)
+
+	def test_save_reaches_a_class_configured_in_init(self):
+		doc = frappe.get_doc({"doctype": "ToDo", "description": "fw402 instance"})
+		with patch.object(InstanceConfiguredSearch, "index_doc") as index_doc:
+			update_doc_index(doc)
+		index_doc.assert_called_once_with("ToDo", doc.name)
+
+	def test_class_level_config_for_another_doctype_is_still_not_constructed(self):
+		doc = frappe.get_doc({"doctype": "Module Def", "module_name": "fw402 Unindexed"})
+		with patch.object(InstanceConfiguredSearch, "remove_doc"):
+			delete_doc_index(doc)
+			update_doc_index(doc)
+		self.assertEqual(ConstructionCountingSearch.constructed, 0)

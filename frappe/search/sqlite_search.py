@@ -2133,15 +2133,23 @@ def delete_doc_index(doc: Document, method=None):
 
 
 def indexes_doctype(search_class: type[SQLiteSearch], doctype: str) -> bool:
-	"""Whether `search_class` indexes `doctype`, decided without constructing it.
+	"""Whether `search_class` may index `doctype`, decided without constructing it where possible.
 
 	These hooks run on every save and delete on the site, and a search class may read the database
-	in its constructor (crm's reads the sidebar). An instance's `doc_configs` holds exactly the keys
-	of `INDEXABLE_DOCTYPES`, so the class attribute answers the same question. Constructing it for
-	an unrelated doctype aborted `bench migrate`, which saves Module Defs before DocType schemas
-	sync (PR-Foundry/framework#402).
+	in its constructor (crm's reads the sidebar). Two cases:
+
+	- The class defines `INDEXABLE_DOCTYPES` at class level: an instance's `doc_configs` holds exactly
+	  those keys, so the class attribute answers the question and an unrelated doctype never
+	  constructs it. Constructing it aborted `bench migrate`, which saves Module Defs before DocType
+	  schemas sync (PR-Foundry/framework#402).
+	- It defines none (ERPNext's `ItemSearch` sets `self.INDEXABLE_DOCTYPES` in `__init__`): the
+	  class cannot answer, so return True and let the caller construct it and check `doc_configs`.
+	  Answering False here would leave such an index never updated or pruned (stale rows).
 	"""
-	return doctype in getattr(search_class, "INDEXABLE_DOCTYPES", {})
+	indexable = getattr(search_class, "INDEXABLE_DOCTYPES", None)
+	if indexable is None:
+		return True
+	return doctype in indexable
 
 
 def get_search_classes() -> list[type[SQLiteSearch]]:
